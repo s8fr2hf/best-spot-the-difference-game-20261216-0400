@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Cartographer's Twins — a spot-the-difference voyage</title>
+<style>
+  :root{
+    --ink:#2b2118; --paper:#f6ecd9; --paper2:#efe0c3; --accent:#b5502a;
+    --teal:#1f6f6b; --gold:#d9a441; --panel:#fff8ea;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    font-family: Georgia, "Times New Roman", serif; color:var(--ink);
+    background:
+      radial-gradient(1200px 600px at 50% -10%, #7a5a38 0%, #4a3823 55%, #33261a 100%);
+    min-height:100vh; display:flex; align-items:center; justify-content:center; padding:18px;
+  }
+  #frame{
+    width:min(1240px, 100%); background:linear-gradient(180deg,var(--paper),var(--paper2));
+    border:3px solid #8a6b42; border-radius:14px; padding:18px 22px 16px;
+    box-shadow:0 24px 60px rgba(0,0,0,.55), inset 0 0 0 6px rgba(138,107,66,.18);
+  }
+  header{display:flex; align-items:baseline; gap:18px; flex-wrap:wrap;}
+  h1{font-size:30px; letter-spacing:.5px; font-variant:small-caps;}
+  h1 .amp{color:var(--accent);}
+  #subtitle{font-style:italic; color:#6d5636; font-size:15px;}
+  #hud{
+    margin-left:auto; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+    font-family:"Trebuchet MS", Verdana, sans-serif; font-size:15px;
+  }
+  .chip{
+    background:var(--panel); border:2px solid #b08d57; border-radius:999px;
+    padding:5px 14px; font-weight:700; box-shadow:0 2px 0 #b08d57;
+  }
+  .chip b{color:var(--accent);}
+  button{
+    font-family:"Trebuchet MS", Verdana, sans-serif; font-weight:700; font-size:15px;
+    background:var(--teal); color:#fff8ea; border:2px solid #144c49; border-radius:999px;
+    padding:6px 16px; cursor:pointer; box-shadow:0 3px 0 #144c49;
+  }
+  button:hover{filter:brightness(1.12);}
+  button:active{transform:translateY(2px); box-shadow:0 1px 0 #144c49;}
+  button:disabled{opacity:.45; cursor:default; transform:none;}
+  #levelbar{display:flex; align-items:center; gap:14px; margin:12px 2px 10px;}
+  #levelname{font-size:20px; font-variant:small-caps; letter-spacing:.4px;}
+  #dots{display:flex; gap:7px;}
+  .dot{width:15px; height:15px; border-radius:50%; border:2px solid #8a6b42; background:#fff8ea;}
+  .dot.found{background:var(--gold); border-color:#9a7224;}
+  #message{margin-left:auto; font-style:italic; color:#6d5636; font-size:15px; min-height:20px;}
+  #stage{position:relative;}
+  canvas#board{
+    width:100%; display:block; border-radius:10px; border:3px solid #8a6b42;
+    background:#87b5c9; cursor:crosshair;
+  }
+  #overlay{
+    position:absolute; inset:0; display:none; align-items:center; justify-content:center;
+    background:rgba(43,33,24,.45); border-radius:10px; text-align:center;
+  }
+  #overlay.show{display:flex;}
+  #card{
+    background:linear-gradient(180deg,#fff8ea,#f3e5c8); border:3px solid #8a6b42;
+    border-radius:14px; padding:30px 44px; max-width:640px; box-shadow:0 18px 44px rgba(0,0,0,.5);
+  }
+  #card h2{font-size:34px; font-variant:small-caps; margin-bottom:10px;}
+  #card p{font-size:17px; line-height:1.55; color:#4c3a24; margin-bottom:14px;}
+  #card .big{font-size:21px; font-weight:700; color:var(--accent);}
+  footer{
+    margin-top:12px; display:flex; gap:16px; flex-wrap:wrap;
+    font-family:"Trebuchet MS", Verdana, sans-serif; font-size:13.5px; color:#6d5636;
+  }
+  footer b{color:#4c3a24;}
+</style>
+</head>
+<body>
+<div id="frame">
+  <header>
+    <h1>The Cartographer&rsquo;s <span class="amp">Twins</span></h1>
+    <div id="subtitle">two charts of the same shore — seven lies hide in each pair</div>
+    <div id="hud">
+      <span class="chip" id="counter">Found <b>0 / 7</b> · 7 remain</span>
+      <span class="chip" id="clock">0:00</span>
+      <span class="chip" id="score">Score <b>0</b></span>
+      <button id="hint" type="button">Hint (3)</button>
+      <button id="restart" type="button">Restart</button>
+    </div>
+  </header>
+  <div id="levelbar">
+    <div id="levelname">Chart I — Harbor at Dawn</div>
+    <div id="dots"></div>
+    <div id="message">Click a difference in either picture.</div>
+  </div>
+  <div id="stage">
+    <canvas id="board" width="1180" height="470"></canvas>
+    <div id="overlay"><div id="card"></div></div>
+  </div>
+  <footer>
+    <span><b>Mouse</b> click a difference in either chart</span>
+    <span><b>Arrow keys</b> move the brass ring · <b>Enter</b> mark</span>
+    <span><b>H</b> hint · <b>R</b> restart chart</span>
+    <span>Wrong marks cost 5 seconds. Three charts, seven differences each.</span>
+  </footer>
+</div>
+<script>
+"use strict";
+/* The Cartographer's Twins — an original spot-the-difference game.
+   Three hand-drawn canvas charts; the right-hand twin of each pair hides
+   seven deliberate differences. No assets, no network: every scene is
+   painted with code below. */
+
+const board = document.getElementById("board");
+const ctx = board.getContext("2d");
+const W = board.width, H = board.height;
+const PANEL_W = 566, PANEL_H = 430, PANEL_Y = 20;
+const LEFT_X = 16, RIGHT_X = W - 16 - PANEL_W;
+
+/* ---------- tiny painting helpers ---------- */
+function rr(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+function circle(c, x, y, r, fill) {
+  c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2);
+  if (fill) { c.fillStyle = fill; c.fill(); }
+}
+function poly(c, pts, fill) {
+  c.beginPath();
+  c.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) c.lineTo(pts[i][0], pts[i][1]);
+  c.closePath();
+  if (fill) { c.fillStyle = fill; c.fill(); }
+}
+function line(c, x1, y1, x2, y2, stroke, width) {
+  c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2);
+  c.strokeStyle = stroke; c.lineWidth = width || 2; c.lineCap = "round"; c.stroke();
+}
+function cloud(c, x, y, s, fill) {
+  c.fillStyle = fill;
+  for (const [dx, dy, r] of [[0, 0, 26], [30, -8, 32], [64, 0, 24], [32, 8, 28]]) {
+    c.beginPath(); c.ellipse(x + dx * s, y + dy * s, r * s, r * 0.55 * s, 0, 0, Math.PI * 2); c.fill();
+  }
+}
+function bird(c, x, y, s, stroke) {
+  c.beginPath();
+  c.moveTo(x - 11 * s, y);
+  c.quadraticCurveTo(x - 4 * s, y - 7 * s, x, y);
+  c.quadraticCurveTo(x + 4 * s, y - 7 * s, x + 11 * s, y);
+  c.strokeStyle = stroke; c.lineWidth = 2.2 * s; c.lineCap = "round"; c.stroke();
+}
+function pine(c, x, y, s, dark, light) {
+  c.fillStyle = "#6b4a2c"; c.fillRect(x - 3 * s, y - 14 * s, 6 * s, 14 * s);
+  for (let i = 0; i < 3; i++) {
+    const w = (30 - i * 7) * s, top = y - (58 - i * 16) * s;
+    poly(c, [[x - w / 2, top + 26 * s], [x + w / 2, top + 26 * s], [x, top]], i % 2 ? light : dark);
+  }
+}
+function house(c, x, y, w, h, wall, roof) {
+  c.fillStyle = wall; c.fillRect(x, y - h, w, h);
+  poly(c, [[x - 6, y - h], [x + w + 6, y - h], [x + w / 2, y - h - h * 0.55]], roof);
+  c.fillStyle = "rgba(0,0,0,.12)"; c.fillRect(x + w - 8, y - h, 8, h);
+}
+function win(c, x, y, lit) {
+  c.fillStyle = lit ? "#ffd76e" : "#33566b";
+  c.fillRect(x, y, 13, 17);
+  c.strokeStyle = "rgba(60,40,20,.7)"; c.lineWidth = 1.6; c.strokeRect(x, y, 13, 17);
+  line(c, x + 6.5, y, x + 6.5, y + 17, "rgba(60,40,20,.55)", 1.2);
+}
+function flag(c, x, y, color, flip) {
+  line(c, x, y, x, y - 34, "#5a4326", 3);
+  const d = flip ? -1 : 1;
+  poly(c, [[x, y - 34], [x + 26 * d, y - 27], [x, y - 19]], color);
+}
+function cat(c, x, y, color) {
+  c.fillStyle = color;
+  c.beginPath(); c.ellipse(x, y, 13, 8, 0, 0, Math.PI * 2); c.fill();
+  circle(c, x + 11, y - 6, 6.5, color);
+  poly(c, [[x + 6, y - 11], [x + 8, y - 17], [x + 11, y - 11]], color);
+  poly(c, [[x + 12, y - 11], [x + 15, y - 17], [x + 17, y - 10]], color);
+  c.beginPath(); c.moveTo(x - 12, y - 2);
+  c.quadraticCurveTo(x - 22, y - 12, x - 17, y - 20);
+  c.strokeStyle = color; c.lineWidth = 3.4; c.lineCap = "round"; c.stroke();
+}
+
+/* ---------- Chart I: Harbor at Dawn ---------- */
+/* diffs (right twin): 1 flag colour, 2 missing gull, 3 lit window,
+   4 sail stripe, 5 chimney smoke, 6 cat on the roof, 7 buoy colour */
+function paintHarbor(c, twin) {
+  const sky = c.createLinearGradient(0, 0, 0, 300);
+  sky.addColorStop(0, "#f7c873"); sky.addColorStop(0.55, "#f9dfae"); sky.addColorStop(1, "#cfe3dd");
+  c.fillStyle = sky; c.fillRect(0, 0, PANEL_W, PANEL_H);
+  circle(c, 452, 84, 34, "#fff3c4");
+  circle(c, 452, 84, 46, "rgba(255,220,140,.35)");
+  cloud(c, 52, 58, 0.9, "rgba(255,250,238,.92)");
+  cloud(c, 300, 40, 0.7, "rgba(255,250,238,.8)");
+  cloud(c, 150, 108, 0.55, "rgba(255,246,228,.75)");
+  bird(c, 120, 70, 1, "#5a4632"); bird(c, 168, 92, 0.8, "#5a4632");
+  if (!twin) bird(c, 392, 130, 0.9, "#5a4632");            /* diff 2 */
+  bird(c, 430, 158, 0.7, "#5a4632");
+  /* far hills */
+  poly(c, [[0, 268], [110, 196], [230, 268]], "#8fae94");
+  poly(c, [[150, 268], [300, 182], [430, 268]], "#7d9c84");
+  poly(c, [[360, 268], [486, 206], [566, 268]], "#8fae94");
+  /* sea */
+  const sea = c.createLinearGradient(0, 268, 0, PANEL_H);
+  sea.addColorStop(0, "#4e93a8"); sea.addColorStop(1, "#2c6478");
+  c.fillStyle = sea; c.fillRect(0, 268, PANEL_W, PANEL_H - 268);
+  c.strokeStyle = "rgba(255,255,255,.4)"; c.lineWidth = 2;
+  for (let i = 0; i < 26; i++) {
+    const y = 282 + (i % 6) * 24, x = (i * 83) % 520 + 8;
+    c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x + 14, y - 4, x + 28, y); c.stroke();
+  }
+  /* sun path on water */
+  c.fillStyle = "rgba(255,214,120,.35)";
+  for (let i = 0; i < 7; i++) c.fillRect(428 + (i % 3) * 12, 282 + i * 20, 44 - i * 3, 5);
+  /* lighthouse rock */
+  poly(c, [[452, 330], [566, 330], [566, 268], [500, 268]], "#6d7a72");
+  c.fillStyle = "#f4ead2"; c.fillRect(498, 168, 34, 104);
+  c.fillStyle = "#b5502a";
+  c.fillRect(498, 196, 34, 18); c.fillRect(498, 238, 34, 18);
+  poly(c, [[494, 168], [536, 168], [515, 140]], "#37424a");
+  c.fillStyle = "#ffd76e"; c.fillRect(506, 150, 18, 16);
+  flag(c, 515, 140, twin ? "#1f6f6b" : "#b5502a", false);  /* diff 1 */
+  /* shore houses */
+  c.fillStyle = "#c9b183"; c.fillRect(0, 300, 300, 34);
+  house(c, 26, 308, 74, 62, "#f2e3c2", "#a34a2e");
+  house(c, 116, 308, 64, 52, "#e8d3ac", "#7a4a2e");
+  house(c, 194, 308, 70, 58, "#f6ecd4", "#96502f");
+  win(c, 44, 262, false); win(c, 70, 262, true);
+  win(c, 132, 272, twin);                                  /* diff 3 */
+  win(c, 212, 266, false); win(c, 238, 266, true);
+  c.fillStyle = "#6b4a2c"; c.fillRect(56, 282, 16, 26); c.fillRect(222, 284, 15, 24);
+  /* chimney + smoke */
+  c.fillStyle = "#8a6b52"; c.fillRect(238, 222, 12, 22);
+  if (!twin) {                                             /* diff 5 */
+    for (let i = 0; i < 4; i++)
+      circle(c, 244 + i * 7, 210 - i * 15, 6 + i * 2.4, "rgba(255,252,246,.85)");
+  }
+  if (twin) cat(c, 150, 232, "#37424a");                   /* diff 6 */
+  pine(c, 292, 312, 0.9, "#2e5d4b", "#3c7260");
+  pine(c, 14, 314, 0.75, "#2e5d4b", "#3c7260");
+  /* fishing boat */
+  const bx = 330, by = 372;
+  poly(c, [[bx - 52, by], [bx + 58, by], [bx + 38, by + 24], [bx - 34, by + 24]], "#7a4a2e");
+  c.fillStyle = "#96502f"; c.fillRect(bx - 52, by - 6, 110, 8);
+  line(c, bx + 2, by - 4, bx + 2, by - 92, "#5a4326", 4);
+  poly(c, [[bx + 6, by - 90], [bx + 6, by - 10], [bx + 52, by - 10]], "#fff6e0");
+  if (!twin) {                                             /* diff 4 */
+    c.save();
+    c.beginPath(); c.moveTo(bx + 6, by - 90); c.lineTo(bx + 6, by - 10); c.lineTo(bx + 52, by - 10); c.closePath(); c.clip();
+    c.fillStyle = "#b5502a"; c.fillRect(bx, by - 46, 60, 13);
+    c.restore();
+  }
+  poly(c, [[bx - 2, by - 84], [bx - 2, by - 12], [bx - 40, by - 12]], "#f0dfba");
+  circle(c, bx - 24, by + 10, 6, "#f4ead2"); circle(c, bx + 16, by + 11, 6, "#f4ead2");
+  /* small boat + buoy */
+  poly(c, [[96, 392], [168, 392], [152, 408], [110, 408]], "#1f6f6b");
+  line(c, 132, 392, 132, 356, "#5a4326", 3);
+  poly(c, [[135, 358], [135, 390], [158, 390]], "#fff6e0");
+  circle(c, 478, 396, 11, twin ? "#d9a441" : "#c0392b");   /* diff 7 */
+  c.fillStyle = "#fff6e0"; c.fillRect(468, 392, 20, 6);
+  line(c, 478, 385, 478, 374, "#5a4326", 3);
+  circle(c, 478, 371, 4, "#ffd76e");
+}
+
+/* ---------- Chart II: Market Square ---------- */
+/* diffs: 1 clock hands, 2 awning stripes, 3 missing balloons,
+   4 fountain jet, 5 banner letter, 6 dog, 7 tower window */
+function paintMarket(c, twin) {
+  const sky = c.createLinearGradient(0, 0, 0, 260);
+  sky.addColorStop(0, "#7ec3e8"); sky.addColorStop(1, "#d8f0f7");
+  c.fillStyle = sky; c.fillRect(0, 0, PANEL_W, PANEL_H);
+  circle(c, 70, 62, 30, "#fff3c4");
+  cloud(c, 180, 46, 0.8, "rgba(255,255,255,.95)");
+  cloud(c, 400, 70, 0.65, "rgba(255,255,255,.9)");
+  bird(c, 300, 60, 0.85, "#3c5a6b"); bird(c, 340, 84, 0.7, "#3c5a6b");
+  /* clock tower */
+  c.fillStyle = "#e3cfa3"; c.fillRect(246, 96, 74, 220);
+  c.fillStyle = "rgba(0,0,0,.1)"; c.fillRect(306, 96, 14, 220);
+  poly(c, [[238, 96], [328, 96], [283, 34]], "#96502f");
+  flag(c, 283, 36, "#d9a441", false);
+  circle(c, 283, 138, 27, "#fff8ea");
+  c.beginPath(); c.arc(283, 138, 27, 0, Math.PI * 2);
+  c.strokeStyle = "#6b4a2c"; c.lineWidth = 4; c.stroke();
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6;
+    line(c, 283 + Math.sin(a) * 21, 138 - Math.cos(a) * 21,
+            283 + Math.sin(a) * 25, 138 - Math.cos(a) * 25, "#6b4a2c", 2);
+  }
+  const hourA = (twin ? 4.6 : 10.1) * Math.PI / 6;         /* diff 1 */
+  const minA = (twin ? 2.2 : 0.15) * Math.PI / 6;
+  line(c, 283, 138, 283 + Math.sin(hourA) * 14, 138 - Math.cos(hourA) * 14, "#2b2118", 4);
+  line(c, 283, 138, 283 + Math.sin(minA) * 20, 138 - Math.cos(minA) * 20, "#2b2118", 3);
+  circle(c, 283, 138, 3.4, "#b5502a");
+  win(c, 276, 196, twin);                                  /* diff 7 */
+  c.fillStyle = "#6b4a2c"; rr(c, 268, 262, 30, 54, 14); c.fill();
+  /* side buildings */
+  house(c, 8, 316, 104, 128, "#f2ddba", "#a34a2e");
+  house(c, 122, 316, 96, 104, "#e9cfa8", "#7a4a2e");
+  house(c, 336, 316, 100, 116, "#f6e7c8", "#96502f");
+  house(c, 448, 316, 104, 134, "#eed9b4", "#a34a2e");
+  win(c, 30, 222, false); win(c, 66, 222, false); win(c, 30, 262, true);
+  win(c, 144, 240, false); win(c, 180, 240, false);
+  win(c, 360, 232, false); win(c, 396, 232, true);
+  win(c, 472, 216, false); win(c, 508, 216, false); win(c, 472, 256, false);
+  /* square ground */
+  c.fillStyle = "#d9c49a"; c.fillRect(0, 316, PANEL_W, PANEL_H - 316);
+  c.strokeStyle = "rgba(138,107,66,.4)"; c.lineWidth = 2;
+  for (let i = 0; i < 9; i++) line(c, i * 72 - 20, PANEL_H, i * 56 + 60, 316, "rgba(138,107,66,.35)", 2);
+  line(c, 0, 356, PANEL_W, 356, "rgba(138,107,66,.35)", 2);
+  line(c, 0, 396, PANEL_W, 396, "rgba(138,107,66,.35)", 2);
+  /* market stalls */
+  function stall(x, stripeA, stripeB, goods) {
+    c.fillStyle = "#8a6b52"; c.fillRect(x, 330, 108, 10);
+    c.fillRect(x + 4, 340, 8, 44); c.fillRect(x + 96, 340, 8, 44);
+    for (let i = 0; i < 6; i++) {
+      c.fillStyle = i % 2 ? stripeA : stripeB;
+      poly(c, [[x - 6 + i * 20, 330], [x + 14 + i * 20, 330], [x + 8 + i * 20, 296], [x - 2 + i * 20, 296]], c.fillStyle);
+    }
+    for (let i = 0; i < 7; i++) circle(c, x + 14 + i * 14, 324 - (i % 2) * 6, 8, goods[i % goods.length]);
+  }
+  stall(30, "#b5502a", "#fff6e0", ["#e07840", "#d94f30", "#f0a03c"]);
+  stall(428, twin ? "#1f6f6b" : "#7a4a9e", "#fff6e0",  /* diff 2 */
+        ["#7ab648", "#4e93a8", "#d9a441"]);
+  /* fountain */
+  c.fillStyle = "#9db8c4"; c.beginPath(); c.ellipse(283, 398, 74, 17, 0, 0, Math.PI * 2); c.fill();
+  c.fillStyle = "#b9d2dc"; c.beginPath(); c.ellipse(283, 394, 66, 13, 0, 0, Math.PI * 2); c.fill();
+  c.fillStyle = "#8aa6b2"; c.fillRect(276, 348, 14, 46);
+  circle(c, 283, 344, 11, "#9db8c4");
+  if (!twin) {                                             /* diff 4 */
+    c.strokeStyle = "rgba(120,190,225,.9)"; c.lineWidth = 3.4; c.lineCap = "round";
+    for (const dx of [-34, -17, 0, 17, 34]) {
+      c.beginPath(); c.moveTo(283, 336);
+      c.quadraticCurveTo(283 + dx, 300, 283 + dx * 1.7, 390); c.stroke();
+    }
+    circle(c, 283, 330, 5, "rgba(160,215,240,.95)");
+  }
+  /* bunting + banner */
+  c.strokeStyle = "#6b4a2c"; c.lineWidth = 2;
+  c.beginPath(); c.moveTo(20, 150); c.quadraticCurveTo(283, 196, 546, 150); c.stroke();
+  const cols = ["#b5502a", "#d9a441", "#1f6f6b", "#7a4a9e", "#4e93a8"];
+  for (let i = 0; i < 13; i++) {
+    const t = i / 12, x = 20 + t * 526, y = 150 + Math.sin(t * Math.PI) * 34;
+    poly(c, [[x - 9, y], [x + 9, y], [x, y + 20]], cols[i % cols.length]);
+  }
+  c.fillStyle = "#fff6e0"; rr(c, 226, 232, 114, 34, 6); c.fill();
+  c.strokeStyle = "#b08d57"; c.lineWidth = 2.4; rr(c, 226, 232, 114, 34, 6); c.stroke();
+  c.fillStyle = "#b5502a"; c.font = "bold 21px Georgia, serif";
+  c.textAlign = "center"; c.textBaseline = "middle";
+  c.fillText(twin ? "FAIRE" : "FAIR", 283, 250);            /* diff 5 */
+  /* balloons */
+  if (!twin) {                                             /* diff 3 */
+    const bx = 168, by = 300;
+    for (const [dx, dy, col] of [[-16, -52, "#d94f30"], [8, -66, "#d9a441"], [26, -46, "#4e93a8"]]) {
+      line(c, bx, by, bx + dx, by + dy + 16, "#6b4a2c", 1.6);
+      c.beginPath(); c.ellipse(bx + dx, by + dy, 15, 18, 0, 0, Math.PI * 2);
+      c.fillStyle = col; c.fill();
+      circle(c, bx + dx - 5, by + dy - 6, 4, "rgba(255,255,255,.55)");
+    }
+  }
+  /* dog */
+  if (twin) {                                              /* diff 6 */
+    const dx = 392, dy = 404;
+    c.fillStyle = "#a9743f";
+    c.beginPath(); c.ellipse(dx, dy, 20, 11, 0, 0, Math.PI * 2); c.fill();
+    circle(c, dx + 20, dy - 9, 9, "#a9743f");
+    poly(c, [[dx + 14, dy - 16], [dx + 20, dy - 24], [dx + 24, dy - 14]], "#8a5a2e");
+    c.fillRect(dx - 16, dy + 6, 6, 13); c.fillRect(dx + 10, dy + 6, 6, 13);
+    c.beginPath(); c.moveTo(dx - 19, dy - 4);
+    c.quadraticCurveTo(dx - 32, dy - 14, dx - 28, dy - 22);
+    c.strokeStyle = "#a9743f"; c.lineWidth = 4.4; c.lineCap = "round"; c.stroke();
+    circle(c, dx + 23, dy - 11, 1.8, "#2b2118");
+  }
+  pine(c, 556, 322, 0.8, "#2e5d4b", "#3c7260");
+  pine(c, 12, 324, 0.7, "#2e5d4b", "#3c7260");
+}
+
+/* ---------- Chart III: Observatory Hill ---------- */
+/* diffs: 1 moon phase, 2 telescope angle, 3 lit window count,
+   4 comet, 5 owl, 6 lantern colour, 7 constellation star */
+function paintObservatory(c, twin) {
+  const sky = c.createLinearGradient(0, 0, 0, 330);
+  sky.addColorStop(0, "#16233f"); sky.addColorStop(0.6, "#24365e"); sky.addColorStop(1, "#3d5a7a");
+  c.fillStyle = sky; c.fillRect(0, 0, PANEL_W, PANEL_H);
+  /* stars (deterministic scatter) */
+  let seed = 1234567;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  for (let i = 0; i < 130; i++) {
+    const x = rnd() * PANEL_W, y = rnd() * 280, r = rnd() * 1.7 + 0.5;
+    circle(c, x, y, r, "rgba(255,250,230," + (0.45 + rnd() * 0.55).toFixed(2) + ")");
+  }
+  /* constellation */
+  const cons = [[70, 70], [118, 48], [162, 78], [206, 56], [238, 96]];
+  c.strokeStyle = "rgba(190,215,255,.55)"; c.lineWidth = 1.6;
+  c.beginPath(); c.moveTo(cons[0][0], cons[0][1]);
+  for (const p of cons.slice(1)) c.lineTo(p[0], p[1]);
+  c.stroke();
+  for (const p of cons) circle(c, p[0], p[1], 3.2, "#fff6d8");
+  if (!twin) circle(c, 162, 118, 3.6, "#ffe9a8");          /* diff 7 */
+  /* moon */
+  circle(c, 478, 74, 30, "#f7ecc8");
+  if (twin) circle(c, 462, 64, 26, "#1d2c4c");             /* diff 1: crescent */
+  else { circle(c, 466, 66, 6, "rgba(210,190,150,.6)"); circle(c, 490, 88, 4.4, "rgba(210,190,150,.6)"); }
+  circle(c, 478, 74, 44, "rgba(247,236,200,.14)");
+  /* comet */
+  if (twin) {                                              /* diff 4 */
+    const grad = c.createLinearGradient(330, 60, 420, 118);
+    grad.addColorStop(0, "rgba(190,230,255,0)"); grad.addColorStop(1, "rgba(220,245,255,.95)");
+    c.strokeStyle = grad; c.lineWidth = 7; c.lineCap = "round";
+    c.beginPath(); c.moveTo(332, 58); c.lineTo(418, 116); c.stroke();
+    circle(c, 424, 120, 7, "#eaf7ff");
+  }
+  /* hills */
+  poly(c, [[0, 430], [0, 330], [180, 272], [380, 330], [566, 292], [566, 430]], "#22392e");
+  poly(c, [[0, 430], [0, 372], [220, 318], [440, 372], [566, 344], [566, 430]], "#2c4a3a");
+  /* winding path */
+  c.strokeStyle = "#c9b183"; c.lineWidth = 13; c.lineCap = "round";
+  c.beginPath(); c.moveTo(96, 430);
+  c.quadraticCurveTo(210, 392, 262, 356);
+  c.quadraticCurveTo(300, 330, 296, 306); c.stroke();
+  /* observatory */
+  const ox = 296, oy = 306;
+  c.fillStyle = "#e8dcc0"; c.fillRect(ox - 62, oy - 78, 124, 78);
+  c.fillStyle = "rgba(0,0,0,.14)"; c.fillRect(ox + 44, oy - 78, 18, 78);
+  c.beginPath(); c.arc(ox, oy - 78, 66, Math.PI, 0); c.closePath();
+  c.fillStyle = "#7d8ea3"; c.fill();
+  c.beginPath(); c.arc(ox, oy - 78, 66, Math.PI, 0);
+  c.strokeStyle = "rgba(30,40,60,.5)"; c.lineWidth = 3; c.stroke();
+  /* dome slit + telescope */
+  c.save();
+  c.beginPath(); c.arc(ox, oy - 78, 66, Math.PI, 0); c.closePath(); c.clip();
+  c.fillStyle = "#101c30";
+  c.save(); c.translate(ox, oy - 78); c.rotate(twin ? -0.32 : -0.72);  /* diff 2 */
+  c.fillRect(-11, -72, 22, 76);
+  c.fillStyle = "#c8a24a"; c.fillRect(-7, -96, 14, 52);
+  c.fillStyle = "#8a6b2a"; c.fillRect(-9, -100, 18, 9);
+  c.restore(); c.restore();
+  win(c, ox - 46, oy - 58, true);
+  win(c, ox + 30, oy - 58, twin);                          /* diff 3 */
+  c.fillStyle = "#5a4326"; rr(c, ox - 13, oy - 44, 26, 44, 12); c.fill();
+  circle(c, ox + 7, oy - 22, 2.6, "#d9a441");
+  /* cottage */
+  house(c, 66, 398, 84, 56, "#e3cfa3", "#7a4a2e");
+  win(c, 84, 366, true); win(c, 116, 366, false);
+  c.fillStyle = "#6b4a2c"; c.fillRect(100, 376, 15, 22);
+  c.fillStyle = "#8a6b52"; c.fillRect(128, 330, 11, 20);
+  for (let i = 0; i < 3; i++)
+    circle(c, 133 + i * 6, 320 - i * 13, 5 + i * 2, "rgba(230,235,245,.7)");
+  /* pines + owl */
+  pine(c, 470, 386, 1.15, "#17352a", "#1f4636");
+  pine(c, 516, 398, 0.95, "#17352a", "#1f4636");
+  pine(c, 428, 372, 0.85, "#17352a", "#1f4636");
+  pine(c, 36, 372, 0.9, "#17352a", "#1f4636");
+  pine(c, 196, 344, 0.7, "#17352a", "#1f4636");
+  if (!twin) {                                             /* diff 5: owl */
+    const x = 470, y = 318;
+    c.fillStyle = "#8a6b52";
+    c.beginPath(); c.ellipse(x, y, 10, 13, 0, 0, Math.PI * 2); c.fill();
+    circle(c, x - 4, y - 5, 4.6, "#f6ecd4"); circle(c, x + 4, y - 5, 4.6, "#f6ecd4");
+    circle(c, x - 4, y - 5, 2, "#2b2118"); circle(c, x + 4, y - 5, 2, "#2b2118");
+    poly(c, [[x - 2.4, y], [x + 2.4, y], [x, y + 3.6]], "#d9a441");
+  }
+  /* lanterns along the path */
+  const lanterns = [[150, 404], [216, 376], [262, 340]];
+  lanterns.forEach(([x, y], i) => {
+    line(c, x, y + 16, x, y - 12, "#3c2c1c", 3.4);
+    const col = (i === 1 && twin) ? "#7ec3e8" : "#ffd76e"; /* diff 6 */
+    circle(c, x, y - 18, 13, "rgba(255,215,110,.22)");
+    rr(c, x - 6, y - 26, 12, 15, 3); c.fillStyle = col; c.fill();
+    c.strokeStyle = "#3c2c1c"; c.lineWidth = 1.8; rr(c, x - 6, y - 26, 12, 15, 3); c.stroke();
+  });
+  /* fireflies */
+  for (let i = 0; i < 14; i++)
+    circle(c, 40 + rnd() * 490, 330 + rnd() * 84, 2, "rgba(255,240,160,.85)");
+}
+
+/* ---------- levels ---------- */
+const LEVELS = [
+  {
+    name: "Chart I — Harbor at Dawn", paint: paintHarbor,
+    diffs: [
+      { x: 528, y: 112, label: "the lighthouse flag changed colour" },
+      { x: 392, y: 130, label: "a gull flew away" },
+      { x: 138, y: 280, label: "a cottage window lit up" },
+      { x: 356, y: 332, label: "the sail lost its red stripe" },
+      { x: 252, y: 196, label: "the chimney smoke vanished" },
+      { x: 150, y: 230, label: "a cat appeared on the roof" },
+      { x: 478, y: 392, label: "the buoy changed colour" },
+    ],
+  },
+  {
+    name: "Chart II — Market Square", paint: paintMarket,
+    diffs: [
+      { x: 283, y: 138, label: "the clock shows a different hour" },
+      { x: 482, y: 314, label: "the stall awning changed colour" },
+      { x: 176, y: 246, label: "the balloons drifted off" },
+      { x: 283, y: 338, label: "the fountain stopped spraying" },
+      { x: 283, y: 249, label: "the banner gained a letter" },
+      { x: 392, y: 398, label: "a dog wandered in" },
+      { x: 282, y: 204, label: "a tower window lit up" },
+    ],
+  },
+  {
+    name: "Chart III — Observatory Hill", paint: paintObservatory,
+    diffs: [
+      { x: 474, y: 72, label: "the moon waned to a crescent" },
+      { x: 262, y: 196, label: "the telescope swung to a new star" },
+      { x: 332, y: 256, label: "an observatory window lit up" },
+      { x: 392, y: 96, label: "a comet streaked past" },
+      { x: 470, y: 318, label: "the owl left its pine" },
+      { x: 216, y: 358, label: "a lantern burns blue" },
+      { x: 162, y: 118, label: "a constellation star went out" },
+    ],
+  },
+];
+
+/* ---------- game state ---------- */
+const params = new URLSearchParams(location.search);
+const shotMode = params.get("shot");           /* start | play | end, for screenshots */
+const state = {
+  screen: "title",                              /* title | play | leveldone | victory */
+  level: 0, found: new Set(), mistakes: 0, hintsLeft: 3, hintsUsed: 0,
+  elapsed: 0, penalty: 0, score: 0, levelScore: 0,
+  cursor: { x: PANEL_W / 2, y: PANEL_H / 2, on: false },
+  hintPulse: null, shakeUntil: 0, lastTick: null, message: "",
+};
+const $ = (id) => document.getElementById(id);
+const overlay = $("overlay"), card = $("card");
+
+let audio = null;
+function tone(freq, dur, type, gain) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = type || "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(gain || 0.08, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + dur);
+    o.connect(g).connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + dur);
+  } catch (e) { /* sound is a garnish, never a gate */ }
+}
+const sfx = {
+  found() { tone(880, 0.16, "sine", 0.09); setTimeout(() => tone(1318, 0.22, "sine", 0.08), 90); },
+  wrong() { tone(196, 0.2, "triangle", 0.09); },
+  hint()  { tone(1046, 0.18, "sine", 0.06); },
+  win()   { [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => tone(f, 0.3, "sine", 0.09), i * 130)); },
+};
+
+function fmtTime(sec) {
+  const m = Math.floor(sec / 60), s = Math.floor(sec % 60);
+  return m + ":" + String(s).padStart(2, "0");
+}
+function level() { return LEVELS[state.level]; }
+function remaining() { return level().diffs.length - state.found.size; }
+
+function startLevel(n) {
+  state.level = n;
+  state.found = new Set();
+  state.mistakes = 0; state.hintsLeft = 3; state.hintsUsed = 0;
+  state.elapsed = 0; state.penalty = 0; state.hintPulse = null;
+  state.screen = "play";
+  state.message = "Click a difference in either picture.";
+  overlay.classList.remove("show");
+  syncHud();
+}
+function computeLevelScore() {
+  const time = state.elapsed + state.penalty;
+  return Math.max(100, 1400 - Math.floor(time) * 3 - state.mistakes * 60 - state.hintsUsed * 90);
+}
+function finishLevel() {
+  state.levelScore = computeLevelScore();
+  state.score += state.levelScore;
+  const last = state.level === LEVELS.length - 1;
+  state.screen = last ? "victory" : "leveldone";
+  sfx.win();
+  const rows = level().diffs.map((d) => "<li>" + d.label + "</li>").join("");
+  if (last) {
+    card.innerHTML =
+      "<h2>All Three Charts True</h2>" +
+      "<p>Every lie found, every shore accounted for. The cartographer " +
+      "signs both copies with the same steady hand.</p>" +
+      "<p class=\"big\">Final score " + state.score + "</p>" +
+      "<p>Last chart: " + fmtTime(state.elapsed + state.penalty) + ", " +
+      state.mistakes + " wrong marks, " + state.hintsUsed + " hints.</p>" +
+      "<button id=\"again\" type=\"button\">Sail the charts again</button>";
+  } else {
+    card.innerHTML =
+      "<h2>Chart Corrected</h2>" +
+      "<p>All seven differences found in " + fmtTime(state.elapsed + state.penalty) +
+      " — " + state.mistakes + " wrong marks, " + state.hintsUsed + " hints.</p>" +
+      "<p style=\"text-align:left; font-size:15px;\">The seven lies were:</p>" +
+      "<ul style=\"text-align:left; margin:0 0 14px 22px; font-size:15px; line-height:1.5;\">" + rows + "</ul>" +
+      "<p class=\"big\">+" + state.levelScore + " points · total " + state.score + "</p>" +
+      "<button id=\"next\" type=\"button\">Next chart</button>";
+  }
+  overlay.classList.add("show");
+  const btn = $("next") || $("again");
+  if (btn) btn.addEventListener("click", () => {
+    if (last) { state.score = 0; startLevel(0); }
+    else startLevel(state.level + 1);
+  });
+  syncHud();
+}
+function showTitle() {
+  state.screen = "title";
+  card.innerHTML =
+    "<h2>The Cartographer&rsquo;s Twins</h2>" +
+    "<p>An old mapmaker drew every shore twice — and hid <b>seven differences</b> " +
+    "in each twin. Three charts await: a harbor at dawn, a market square, " +
+    "and an observatory hill under the stars.</p>" +
+    "<p>Click a difference in <b>either</b> picture. Wrong marks cost five seconds; " +
+    "hints are few. Find all seven to correct the chart.</p>" +
+    "<button id=\"begin\" type=\"button\">Unroll the first chart</button>";
+  overlay.classList.add("show");
+  $("begin").addEventListener("click", () => { state.score = 0; startLevel(0); });
+  syncHud();
+}
+
+function syncHud() {
+  const total = level().diffs.length;
+  $("counter").innerHTML = "Found <b>" + state.found.size + " / " + total + "</b> · " +
+    remaining() + " remain";
+  $("clock").textContent = fmtTime(state.elapsed + state.penalty);
+  $("score").innerHTML = "Score <b>" + state.score + "</b>";
+  $("levelname").textContent = level().name;
+  $("message").textContent = state.message;
+  $("hint").textContent = "Hint (" + state.hintsLeft + ")";
+  $("hint").disabled = state.screen !== "play" || state.hintsLeft <= 0;
+  const dots = $("dots");
+  dots.innerHTML = "";
+  for (let i = 0; i < total; i++) {
+    const d = document.createElement("span");
+    d.className = "dot" + (state.found.has(i) ? " found" : "");
+    dots.appendChild(d);
+  }
+}
+
+/* ---------- marking ---------- */
+function mark(px, py) {
+  if (state.screen !== "play") return;
+  const diffs = level().diffs;
+  let best = -1, bestDist = 1e9;
+  diffs.forEach((d, i) => {
+    const dist = Math.hypot(d.x - px, d.y - py);
+    if (dist < bestDist) { bestDist = dist; best = i; }
+  });
+  if (best >= 0 && bestDist <= 38 && !state.found.has(best)) {
+    state.found.add(best);
+    state.hintPulse = null;
+    state.message = "Found — " + diffs[best].label + ". " + remaining() + " to go.";
+    sfx.found();
+    if (remaining() === 0) { syncHud(); setTimeout(finishLevel, 650); }
+  } else if (best >= 0 && bestDist <= 38 && state.found.has(best)) {
+    state.message = "That one is already ringed in brass.";
+  } else {
+    state.mistakes++;
+    state.penalty += 5;
+    state.shakeUntil = performance.now() + 320;
+    state.message = "No difference there — five seconds lost.";
+    sfx.wrong();
+  }
+  syncHud();
+}
+function useHint() {
+  if (state.screen !== "play" || state.hintsLeft <= 0) return;
+  const open = level().diffs.map((d, i) => i).filter((i) => !state.found.has(i));
+  if (!open.length) return;
+  const pick = open[Math.floor(Math.random() * open.length)];
+  state.hintsLeft--; state.hintsUsed++;
+  state.hintPulse = { index: pick, until: performance.now() + 2400 };
+  state.message = "The brass ring stirs… look where it pulses.";
+  sfx.hint();
+  syncHud();
+}
+
+board.addEventListener("click", (ev) => {
+  const rect = board.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * (W / rect.width);
+  const y = (ev.clientY - rect.top) * (H / rect.height);
+  let px = null;
+  if (x >= LEFT_X && x <= LEFT_X + PANEL_W) px = x - LEFT_X;
+  else if (x >= RIGHT_X && x <= RIGHT_X + PANEL_W) px = x - RIGHT_X;
+  if (px === null || y < PANEL_Y || y > PANEL_Y + PANEL_H) return;
+  state.cursor = { x: px, y: y - PANEL_Y, on: true };
+  mark(px, y - PANEL_Y);
+});
+window.addEventListener("keydown", (ev) => {
+  const step = ev.shiftKey ? 26 : 12;
+  const cur = state.cursor;
+  if (ev.key === "ArrowLeft")  { cur.x = Math.max(8, cur.x - step); cur.on = true; ev.preventDefault(); }
+  else if (ev.key === "ArrowRight") { cur.x = Math.min(PANEL_W - 8, cur.x + step); cur.on = true; ev.preventDefault(); }
+  else if (ev.key === "ArrowUp")    { cur.y = Math.max(8, cur.y - step); cur.on = true; ev.preventDefault(); }
+  else if (ev.key === "ArrowDown")  { cur.y = Math.min(PANEL_H - 8, cur.y + step); cur.on = true; ev.preventDefault(); }
+  else if (ev.key === "Enter" || ev.key === " ") {
+    if (state.screen === "play" && cur.on) { mark(cur.x, cur.y); ev.preventDefault(); }
+  }
+  else if (ev.key === "h" || ev.key === "H") useHint();
+  else if (ev.key === "r" || ev.key === "R") { if (state.screen === "play") startLevel(state.level); }
+});
+$("hint").addEventListener("click", useHint);
+$("restart").addEventListener("click", () => {
+  if (state.screen === "play" || state.screen === "leveldone") startLevel(state.level);
+});
+
+/* ---------- rendering ---------- */
+function drawPanel(x, twin) {
+  ctx.save();
+  ctx.translate(x, PANEL_Y);
+  rr(ctx, 0, 0, PANEL_W, PANEL_H, 10);
+  ctx.clip();
+  level().paint(ctx, twin);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(x, PANEL_Y);
+  rr(ctx, 1.5, 1.5, PANEL_W - 3, PANEL_H - 3, 10);
+  ctx.strokeStyle = "#6d5636"; ctx.lineWidth = 3; ctx.stroke();
+  /* found markers: brass rings on both twins */
+  for (const i of state.found) {
+    const d = level().diffs[i];
+    ctx.beginPath(); ctx.arc(d.x, d.y, 30, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,248,234,.9)"; ctx.lineWidth = 6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(d.x, d.y, 30, 0, Math.PI * 2);
+    ctx.strokeStyle = "#b5502a"; ctx.lineWidth = 3.4; ctx.stroke();
+    circle(ctx, d.x + 21, d.y - 21, 9, "#d9a441");
+    ctx.strokeStyle = "#fff8ea"; ctx.lineWidth = 2.6; ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(d.x + 16.5, d.y - 21); ctx.lineTo(d.x + 19.8, d.y - 17.8);
+    ctx.lineTo(d.x + 25.5, d.y - 25);
+    ctx.stroke();
+  }
+  /* hint pulse */
+  if (state.hintPulse && performance.now() < state.hintPulse.until) {
+    const d = level().diffs[state.hintPulse.index];
+    const t = (performance.now() % 800) / 800;
+    ctx.beginPath(); ctx.arc(d.x, d.y, 18 + t * 34, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(217,164,65," + (0.95 - t * 0.8).toFixed(2) + ")";
+    ctx.lineWidth = 4; ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawCursor() {
+  if (!state.cursor.on || state.screen !== "play") return;
+  for (const x of [LEFT_X, RIGHT_X]) {
+    const cx = x + state.cursor.x, cy = PANEL_Y + state.cursor.y;
+    ctx.beginPath(); ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(43,33,24,.75)"; ctx.lineWidth = 4.4; ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, 17, 0, Math.PI * 2);
+    ctx.strokeStyle = "#d9a441"; ctx.lineWidth = 2.4; ctx.stroke();
+    line(ctx, cx - 24, cy, cx - 10, cy, "#d9a441", 2.4);
+    line(ctx, cx + 10, cy, cx + 24, cy, "#d9a441", 2.4);
+    line(ctx, cx, cy - 24, cx, cy - 10, "#d9a441", 2.4);
+    line(ctx, cx, cy + 10, cx, cy + 24, "#d9a441", 2.4);
+  }
+}
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  const shake = performance.now() < state.shakeUntil
+    ? Math.sin(performance.now() / 28) * 4 : 0;
+  ctx.save();
+  ctx.translate(shake, 0);
+  drawPanel(LEFT_X, false);
+  drawPanel(RIGHT_X, true);
+  /* centre divider ornament */
+  const mx = W / 2;
+  line(ctx, mx, PANEL_Y + 26, mx, PANEL_Y + PANEL_H - 26, "rgba(109,86,54,.55)", 2);
+  circle(ctx, mx, PANEL_Y + PANEL_H / 2, 15, "#f6ecd9");
+  ctx.beginPath(); ctx.arc(mx, PANEL_Y + PANEL_H / 2, 15, 0, Math.PI * 2);
+  ctx.strokeStyle = "#8a6b42"; ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.fillStyle = "#b5502a"; ctx.font = "bold 16px Georgia, serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText("≠", mx, PANEL_Y + PANEL_H / 2 + 1);
+  drawCursor();
+  ctx.restore();
+}
+function loop(now) {
+  if (state.lastTick === null) state.lastTick = now;
+  const dt = Math.min(0.1, (now - state.lastTick) / 1000);
+  state.lastTick = now;
+  if (state.screen === "play" && !shotMode) {
+    state.elapsed += dt;
+    $("clock").textContent = fmtTime(state.elapsed + state.penalty);
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+/* ---------- boot (and deterministic screenshot poses) ---------- */
+if (shotMode === "play") {
+  startLevel(0);
+  state.found = new Set([0, 3, 5]);
+  state.elapsed = 74; state.score = 0;
+  state.cursor = { x: 392, y: 130, on: true };
+  state.message = "Found — a cat appeared on the roof. 4 to go.";
+  syncHud();
+} else if (shotMode === "end") {
+  state.score = 2410;
+  startLevel(2);
+  state.found = new Set([0, 1, 2, 3, 4, 5, 6]);
+  state.elapsed = 132; state.mistakes = 2; state.hintsUsed = 1;
+  state.message = "All seven differences found.";
+  syncHud();
+  finishLevel();
+} else if (shotMode === "market") {
+  startLevel(1);
+  state.found = new Set([0, 4]);
+  state.elapsed = 96; state.score = 1180;
+  state.message = "Found — the banner gained a letter. 5 to go.";
+  syncHud();
+} else {
+  startLevel(0);
+  showTitle();
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
